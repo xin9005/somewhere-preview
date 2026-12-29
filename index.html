@@ -156,7 +156,7 @@ textarea{display:block;box-sizing:border-box;width:100%;margin:12px 0;resize:non
 .atlas-loading .glass button[data-choice] .visitor{opacity:0}
 .atlas-loading .glass button[data-choice]:after{content:attr(aria-label);position:absolute;inset:3px;display:grid;place-items:center;font:11px/1.25 system-ui;color:#315c58;pointer-events:none}
 </style>
-<section><video muted playsinline preload="none" data-src="assets/1.mp4" data-mobile="assets/1-mobile.mp4" data-poster="assets/1-mobile-poster.jpg"></video></section><section id="bay"><video muted playsinline preload="none" data-src="assets/2.mp4" data-mobile="assets/2-mobile.mp4" data-poster="assets/2-mobile-poster.jpg"></video></section><div id="seats"></div><output id="notice" hidden aria-live="polite"></output>
+<section><video muted playsinline preload="none" data-src="beach-alive/assets/1.mp4" data-mobile="beach-alive/assets/1-mobile.mp4" data-poster="beach-alive/assets/1-mobile-poster.jpg"></video></section><section id="bay"><video muted playsinline preload="none" data-src="beach-alive/assets/2.mp4" data-mobile="beach-alive/assets/2-mobile.mp4" data-poster="beach-alive/assets/2-mobile-poster.jpg"></video></section><div id="seats"></div><output id="notice" hidden aria-live="polite"></output>
 <button id="go" aria-label="Go to the bay"><svg viewBox="0 0 24 24"><path d="M3 12h18M12 3v18"/></svg></button>
 <button id="back" hidden aria-label="Return to the terrace"><svg viewBox="0 0 24 24"><path d="M3 12h18M14 5l7 7-7 7"/></svg></button>
 <button id="sound" aria-label="Sound on"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 10l5 5m0-5-5 5"/></svg></button>
@@ -218,7 +218,7 @@ const tracks=[...document.querySelectorAll('section')].map(box=>{
  function tick(){
   frame=0
   if(!active)return
-  if(front.currentTime>=4&&!busy&&front.readyState>=2){
+  if(Number.isFinite(front.duration)&&front.currentTime>=Math.max(0,front.duration-.4)&&!busy&&front.readyState>=2){
    busy=true
    const incoming=next,stamp=generation
    load(incoming)
