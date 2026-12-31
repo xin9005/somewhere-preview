@@ -23,7 +23,7 @@
 <div class="stage"><canvas id="v4-c" width="480" height="600"></canvas><div class="pop" id="v4-pop"></div></div>
 <div class="bag" id="v4-bag"></div>
 <div class="tip" id="v4-tip">拖动石头 · 建材触底后自动收集</div>
-<div class="controls" id="v4-pc"><button id="v4-audio">声音 关</button><button id="v4-pause">暂停</button><button id="v4-reset">重来</button></div>
+<div class="controls" id="v4-pc"><button id="v4-audio">开启声音</button><button id="v4-pause">暂停</button><button id="v4-reset">重来</button></div>
 </div>
 <script>
 (()=>{
@@ -31,13 +31,122 @@ const root=document.getElementById('v4'),$=id=>root.querySelector('#v4-'+id),C=$
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),rnd=(a,b)=>a+Math.random()*(b-a),hash=n=>{let x=Math.sin(n*78.233+43.192)*43758.5453;return x-Math.floor(x)};
 const pals=[['#81978c','#4c6158','#b2c1b5'],['#b09b7a','#776548','#d8c5a6'],['#b7aba5','#7b6f68','#ddd3c9'],['#687d7d','#465656','#9daaaa'],['#a68c81','#745c52','#d3b6a8']];
 const names=['木棍','木板','贝壳','石片','海螺','珍珠'];
-let bodies=[],weeds=[],bits=[],floats=[],inv=Array.from({length:6},()=>[]),built=[],drag=null,paused=false,over=false,sound=false,ac=null,master=null,clock=12,score=0,combo=0,broken=0,waves=0,uid=1,sim=0,matchAt=0,full=0,tide=0,dirty=true,notice=0;
+let bodies=[],weeds=[],bits=[],floats=[],inv=Array.from({length:6},()=>[]),built=[],drag=null,paused=false,over=false,sound=true,ac=null,master=null,clock=12,score=0,combo=0,broken=0,waves=0,uid=1,sim=0,matchAt=0,full=0,tide=0,dirty=true,notice=0;
 const tex=document.createElement('canvas');tex.width=W;tex.height=H;const tx=tex.getContext('2d');
 for(let i=0;i<22000;i++){tx.fillStyle=i%3===0?'#fff9e330':i%3===1?'#8c795d16':'#a1916510';tx.beginPath();tx.arc(hash(i*3)*W,hash(i*3+1)*H,hash(i*3+2)*1.2+.15,0,TAU);tx.fill()}
-function audio(){if(!sound)return;try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.23;master.connect(ac.destination)}if(ac.state==='suspended')ac.resume()}catch(e){}}
-function tone(f,d,v,k='sine',end=f*.5){if(!sound||!ac)return;let t=ac.currentTime,o=ac.createOscillator(),a=ac.createGain();o.type=k;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,end),t+d);a.gain.setValueAtTime(.001,t);a.gain.exponentialRampToValueAtTime(v,t+.007);a.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(a);a.connect(master);o.start();o.stop(t+d+.02)}
-function noise(d,v,hz){if(!sound||!ac)return;let b=ac.createBuffer(1,Math.ceil(ac.sampleRate*d),ac.sampleRate),a=b.getChannelData(0),p=0;for(let i=0;i<a.length;i++){p=p*.72+(Math.random()*2-1)*.28;a[i]=p}let s=ac.createBufferSource(),f=ac.createBiquadFilter(),q=ac.createGain();s.buffer=b;f.type='lowpass';f.frequency.value=hz;q.gain.setValueAtTime(v,ac.currentTime);q.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);s.connect(f);f.connect(q);q.connect(master);s.start()}
-function fx(k){if(k==='tap')tone(rnd(120,210),.06,.045,'triangle');if(k==='crush'){noise(.26,.32,1500);tone(92,.21,.14,'triangle',36)}if(k==='big'){noise(.57,.43,620);tone(66,.45,.22,'sine',24)}if(k==='collect'){tone(440,.15,.09,'sine',520);tone(660,.2,.05,'sine',550)}if(k==='wave')noise(1.35,.32,550);if(k==='weed')noise(.17,.09,750)}
+const SOUND_ON='声音 开',SOUND_READY='开启声音',SOUND_OFF='声音 关';
+// Separate ambience and foreground; original sea recording remains unchanged.
+let shore=null,shoreGain=null,shoreLoading=null,activated=false,output=null,limiter=null,noiseBuffer=null,duckUntil=0;
+let audioSeed=0x4d3c2b1a,voices=0,lastFX=Object.create(null);
+const SEA=.12, DUCK=.025;
+function audioRandom(){audioSeed^=audioSeed<<13;audioSeed^=audioSeed>>>17;audioSeed^=audioSeed<<5;return (audioSeed>>>0)/4294967296}
+function startShore(){
+ if(shore||shoreLoading)return;
+ shoreLoading=fetch('assets/sea-sound-v1.wav').then(r=>{if(!r.ok)throw Error('Sea audio');return r.arrayBuffer()}).then(b=>ac.decodeAudioData(b)).then(buffer=>{
+ shore=ac.createBufferSource();shore.buffer=buffer;shore.loop=true;shoreGain=ac.createGain();shoreGain.gain.value=0;
+ let f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=2100;f.Q.value=.4;
+ shore.connect(f);f.connect(shoreGain);shoreGain.connect(output);shore.start();setAudioLevel();
+ }).catch(()=>{shoreLoading=null});
+}
+function setAudioLevel(){
+ if(!ac)return;let t=ac.currentTime;
+ output.gain.cancelScheduledValues(t);output.gain.setTargetAtTime(sound&&!document.hidden?1:0,t,.018);
+ if(shoreGain&&t>=duckUntil){shoreGain.gain.cancelScheduledValues(t);shoreGain.gain.setTargetAtTime(SEA,t,.08)}
+}
+function duck(d=.22){
+ if(!shoreGain)return;let t=ac.currentTime;duckUntil=Math.max(duckUntil,t+d);
+ let a=shoreGain.gain;a.cancelScheduledValues(t);a.setTargetAtTime(DUCK,t,.014);a.setTargetAtTime(SEA,duckUntil,.12);
+}
+function audio(){
+ if(!sound)return;
+ try{
+ if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.78;
+ limiter=ac.createDynamicsCompressor();limiter.threshold.value=-10;limiter.knee.value=8;limiter.ratio.value=12;limiter.attack.value=.003;limiter.release.value=.12;
+ output=ac.createGain();output.gain.value=0;master.connect(output);output.connect(limiter);limiter.connect(ac.destination)}
+ startShore();activated=true;refreshSound();setAudioLevel();if(ac.state!=='running')ac.resume().catch(()=>{});
+ }catch(e){}
+}
+function refreshSound(){$('audio').textContent=sound?(activated?SOUND_ON:SOUND_READY):SOUND_OFF;$('audio').setAttribute('aria-pressed',String(sound&&activated))}
+document.addEventListener('visibilitychange',setAudioLevel);
+document.addEventListener('pointerup',e=>{if(sound&&!$('audio').contains(e.target)&&(!ac||ac.state!=='running'))audio()});
+document.addEventListener('keydown',e=>{if(sound&&!$('audio').contains(e.target)&&(!ac||ac.state!=='running'))audio()});
+function ready(k,gap,limit=20){if(!sound||!ac||document.hidden||ac.state!=='running'||voices>=limit)return false;let t=ac.currentTime;if(t-(lastFX[k]??-10)<gap)return false;lastFX[k]=t;return true}
+function envelope(a,t,d,v,attack=.003){a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(Math.max(.0002,v),t+attack);a.gain.exponentialRampToValueAtTime(.0001,t+d)}
+function voice(s,d,t,a){voices++;s.onended=()=>{voices--;try{s.disconnect();a.disconnect()}catch(e){}};s.start(t);s.stop(t+d+.005)}
+function tone(f,d,v,k='sine',end=f*.96,delay=0){
+ if(!sound||!ac||voices>=28)return;let t=ac.currentTime+delay,o=ac.createOscillator(),a=ac.createGain();o.type=k;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,end),t+d);envelope(a,t,d,v);o.connect(a);a.connect(master);voice(o,d,t,a)
+}
+function noise(d,v,hz,delay=0,band=false){
+ if(!sound||!ac||voices>=28)return;
+ if(!noiseBuffer){noiseBuffer=ac.createBuffer(1,Math.ceil(ac.sampleRate*1.6),ac.sampleRate);let a=noiseBuffer.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=audioRandom()*2-1}
+ let t=ac.currentTime+delay,s=ac.createBufferSource(),f=ac.createBiquadFilter(),q=ac.createGain();s.buffer=noiseBuffer;f.type=band?'bandpass':'lowpass';f.frequency.value=hz;f.Q.value=band?.8:.6;envelope(q,t,d,v);s.connect(f);f.connect(q);q.connect(master);voice(s,d,t,q);
+}
+function impact(a,b,speed){
+ if(!sound||!ac||speed<1.25||(a.kind!=='stone'&&b.kind!=='stone'))return;
+ let active=drag&&(drag.b===a||drag.b===b),big=a.big||b.big;
+ if(!active&&speed<3.2)return;
+ if(!ready('impact',active?.075:.15,14))return;
+ let force=clamp((speed-1.25)/5.25,.12,1),v=(active?.24:.10)*(.50+force*.50),pitch=(big?350:690)+(audioRandom()-.5)*190;
+ noise(.047,v*1.15,big?1400:2700,0,true);
+ tone(pitch,.073,v*.7,'triangle',pitch*.77);
+ tone(big?147:315,.105,v*.40,'sine',big?85:165);
+ if(active)duck(.12)
+}
+function blockedSound(big=false){
+ if(!ready('blocked',big?.30:.26,20))return;duck(.24);
+ noise(big?.11:.075,big?.30:.14,big?1150:1750,0,true);
+ tone(big?154:245,big?.20:.10,big?.31:.15,'triangle',big?58:110);
+ tone(big?305:390,big?.095:.065,big?.16:.08,'sine',big?180:210);
+ if(big)noise(.075,.12,800,.055,true)
+}
+// Six original, material-specific reward gestures; all notes are short gameplay cues.
+let rewardUntil=0,rewardLast=Object.create(null);
+const rewards=[
+ // driftwood: two dry, hollow wooden taps
+ {density:.20,notes:[[464,.085,.24,'triangle',419,0],[626,.12,.22,'triangle',570,.082]],tick:[.027,.10,1450]},
+ // plank: three rounded marimba-like wooden taps
+ {density:.26,notes:[[392,.10,.20,'triangle',370,0],[523,.12,.23,'sine',505,.072],[659,.17,.24,'triangle',640,.150]],tick:[.024,.075,1050]},
+ // shell: delicate two-step glass glint, followed by a high shimmer
+ {density:.27,notes:[[880,.115,.23,'sine',875,0],[1174,.18,.24,'sine',1169,.085],[1760,.115,.095,'sine',1745,.154]],tick:[.019,.105,3600]},
+ // stone fragment: three clear hard clinks with a playful skip
+ {density:.24,notes:[[660,.064,.23,'triangle',584,0],[990,.070,.19,'triangle',872,.055],[790,.14,.24,'triangle',766,.125]],tick:[.022,.13,2600]},
+ // conch: warm, rounded rising then falling bell phrase
+ {density:.31,notes:[[523,.14,.23,'sine',509,0],[784,.15,.245,'sine',770,.095],[659,.22,.22,'sine',655,.192],[1176,.13,.062,'sine',1160,.192]],tick:[.025,.073,2050]},
+ // pearl: four sparkling chimes, brightest and most celebratory
+ {density:.36,notes:[[784,.12,.215,'sine',783,0],[988,.13,.22,'sine',987,.068],[1319,.15,.23,'sine',1317,.136],[1568,.25,.25,'sine',1565,.225],[2349,.16,.076,'sine',2346,.225]],tick:[.023,.11,4200]}
+];
+function rewardSound(kind){
+ if(!sound||!ac||document.hidden||ac.state!=='running'||voices>=27)return;
+ let t=ac.currentTime,r=rewards[kind]||rewards[2],delay=Math.max(0,rewardUntil-t);
+ // Coalesce near-simultaneous duplicates, but give different materials distinct immediate cues.
+ if(t-(rewardLast[kind]??-10)<.055)return;
+ rewardLast[kind]=t;lastFX.collect=t;
+ if((delay>.09||voices>20)&&kind!==5||voices>23){
+  // Compact two-note identity in dense chains rather than long queued or missing feedback.
+  let first=r.notes[0],last=r.notes[r.notes.length-1];duck(.22);
+  tone(first[0],.06,first[2]*.63,first[3],first[4]);
+  tone(last[0],.115,last[2]*.78,last[3],last[4],.055);
+  return;
+ }
+ // Pearl has priority over ordinary pickups even in a burst. Other full phrases start promptly.
+ delay=Math.min(.09,delay);
+ rewardUntil=t+delay+r.density*.65;
+ let scale=delay>.01?.84:1;duck(delay+r.density+.20);
+ noise(r.tick[0],r.tick[1]*scale,r.tick[2],delay,true);
+ for(let [f,d,v,k,end,at] of r.notes)tone(f,d,v*scale,k,end,delay+at);
+}
+function fx(k,kind=0){
+ // Preserve the original gameplay RNG call on tap even while muted.
+ if(k==='tap'){let f=rnd(120,210);if(ready('tap',.075,12))tone(f,.055,.055,'triangle',f*.75);return}
+ if(k==='crush'&&ready(k,.085,20)){duck(.28);noise(.16,.48,2350,0,true);noise(.07,.23,4200,.020,true);tone(215,.15,.29,'triangle',78);tone(620,.10,.115,'sine',880,.045);tone(1050,.085,.065,'sine',1340,.075)}
+ if(k==='big'&&ready(k,.13,20)){duck(.45);noise(.28,.48,1250,0,true);noise(.13,.25,3100,.035,true);tone(160,.25,.36,'triangle',43);tone(410,.16,.16,'sine',105);noise(.11,.13,1750,.12,true)}
+ if(k==='collect')rewardSound(kind);
+ if(k==='wave'&&ready(k,1,12))noise(.55,.035,650);
+ if(k==='weed'&&ready(k,.18,12))noise(.14,.075,850);
+}
+const boulderShake=new WeakMap();
+function shakeBoulder(b,side){boulderShake.set(b,{t:performance.now(),side})}
+function visualShake(b,now=performance.now()){let q=boulderShake.get(b);if(!q)return 0;let t=(now-q.t)/1000;if(t<0||t>.37)return 0;return q.side*.23*Math.exp(-t*6.4)*Math.cos(t*31)}
 function rock(t,x,y,r,big=false){return{id:uid++,kind:'stone',type:t,x,y,r,half:big?r*1.27:0,big,landed:false,vx:0,vy:0,a:0,wobble:0,hits:0,lastHit:-100,tip:null,seed:uid*13.7,dead:false}}
 function mat(t,x,y,size){
 let s=size??(t===3?rnd(.68,1.42):1),seed=uid*9.7;
@@ -88,7 +197,7 @@ let others=bodies.filter(q=>q!==b&&q.big&&q.landed&&!q.dead);if(others.some(q=>c
 function collide(a,b){
 if(a.big&&b.big)return;let c=contact(a,b);if(c.pen<=0)return;let wa=mass(a),wb=mass(b),sum=wa+wb;if(!sum)return;let d=Math.max(0,c.pen-.08)*.85;
 a.x-=c.nx*d*wa/sum;a.y-=c.ny*d*wa/sum;b.x+=c.nx*d*wb/sum;b.y+=c.ny*d*wb/sum;let v=(b.vx-a.vx)*c.nx+(b.vy-a.vy)*c.ny;
-if(v<0){let j=-v*1.035/sum;a.vx-=j*c.nx*wa;a.vy-=j*c.ny*wa;b.vx+=j*c.nx*wb;b.vy+=j*c.ny*wb;if(-v>3.5){if(a.big&&b.kind==='stone')hit(a,Math.sign(c.nx)||1);if(b.big&&a.kind==='stone')hit(b,-Math.sign(c.nx)||1)}}
+if(v<0){impact(a,b,-v);let j=-v*1.035/sum;a.vx-=j*c.nx*wa;a.vy-=j*c.ny*wa;b.vx+=j*c.nx*wb;b.vy+=j*c.ny*wb;if(-v>3.5){if(a.big&&b.kind==='stone')hit(a,Math.sign(c.nx)||1);if(b.big&&a.kind==='stone')hit(b,-Math.sign(c.nx)||1)}}
 }
 function weedStep(dt){
 for(let w of weeds){
@@ -109,7 +218,7 @@ for(let a of bodies){if(a.dead||a.kind!=='stone'||a.y<T+12||seen.has(a.id))conti
 let total=0;for(let group of groups){for(let b of group){b.dead=true;total++;burst(b,b.big?25:12,b.big);if(drag&&drag.b===b)drag=null}if(group[0].big){broken+=group.length;fx('big')}else fx('crush');for(let b of bodies)if(b.big&&!b.dead&&group.some(q=>Math.hypot(q.x-b.x,q.y-b.y)<b.r+b.half+65))hit(b,Math.sign(b.x-group[0].x)||1,true)}
 score+=total;combo=Math.max(combo,total)
 }
-function collect(b){if(b.dead)return;b.dead=true;inv[b.type].push({s:b.s,seed:b.seed});dirty=true;floats.push({x:b.x,y:F-10,life:1.3,text:'+'+names[b.type]});fx('collect');if(drag&&drag.b===b)drag=null;save()}
+function collect(b){if(b.dead)return;b.dead=true;inv[b.type].push({s:b.s,seed:b.seed});dirty=true;floats.push({x:b.x,y:F-10,life:1.3,text:'+'+names[b.type]});fx('collect',b.type);if(drag&&drag.b===b)drag=null;save()}
 function step(dt){
 let n=dt*60;sim+=dt;clock-=dt;tide=Math.max(0,tide-dt);if(clock<=0)wave();
 for(let b of bodies){if(b.dead)continue;if(b.big){giant(b,n);continue}if(drag&&drag.b===b&&!locked(b)){b.vx=clamp((drag.x-b.x)*.18,-6.5,6.5);b.vy=clamp((drag.y-b.y)*.18,-6.5,6.5)}else{b.vy=Math.min(6,b.vy+.24*n);b.vx*=Math.pow(.968,n);b.vy*=Math.pow(.992,n)}b.x+=b.vx*n;b.y+=b.vy*n;border(b)}
@@ -121,7 +230,7 @@ for(let p of bits){p.x+=p.vx*n;p.y+=p.vy*n;p.vy+=.23*n;p.a+=p.spin*n;p.life-=dt;
 }
 function outline(c,r,h,seed){c.beginPath();for(let i=0;i<=48;i++){let a=i/48*TAU,k=1+.035*Math.sin(a*3+seed)+.022*Math.sin(a*7+seed*.4),x=Math.cos(a)*r*k,y=Math.sin(a)*(r+h)*k;i?c.lineTo(x,y):c.moveTo(x,y)}c.closePath()}
 function drawRock(b){
-let r=b.r,h=b.half,p=pals[b.type],seed=b.seed;g.save();g.translate(b.x,b.y);g.rotate(-(b.a+b.wobble));g.save();g.translate(2,3);outline(g,r,h,seed);g.fillStyle='#594b3430';g.fill();g.restore();
+let r=b.r,h=b.half,p=pals[b.type],seed=b.seed;g.save();let sh=visualShake(b);g.translate(b.x+sh*18,b.y);g.rotate(-(b.a+b.wobble+sh));g.save();g.translate(2,3);outline(g,r,h,seed);g.fillStyle='#594b3430';g.fill();g.restore();
 let gr=g.createLinearGradient(-r,-r-h,r,r+h);gr.addColorStop(0,p[2]);gr.addColorStop(.3,p[0]);gr.addColorStop(1,p[1]);outline(g,r,h,seed);g.fillStyle=gr;g.fill();g.strokeStyle=p[1]+'77';g.lineWidth=.6;g.stroke();g.save();g.clip();
 for(let i=0;i<(b.big?8:5);i++){g.strokeStyle=i%2?'#3c494b20':'#e9e1ce29';g.lineWidth=.65;g.beginPath();for(let j=0;j<=45;j++){let a=j/45*TAU,k=.18+i*.12,x=Math.cos(a)*r*k+Math.sin(a*2+seed)*r*.17,y=Math.sin(a)*(r+h)*k+Math.sin(a*3+seed)*r*.12;j?g.lineTo(x,y):g.moveTo(x,y)}g.stroke()}
 for(let i=0;i<(b.big?330:50);i++){g.fillStyle=i%2?'#273e4224':'#fff4e732';g.fillRect((hash(seed+i*2)*2-1)*r,(hash(seed+i*2+1)*2-1)*(r+h),.65+hash(i)*.7,.65)}g.restore();
@@ -194,16 +303,24 @@ function pos(e){let r=C.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.
 function say(t){$('pop').textContent=t;$('pop').style.opacity=1;notice=1.3}
 C.onpointerdown=e=>{
 audio();let p=pos(e);
-if(paused||over)return;let b=[...bodies].reverse().find(q=>{let k=near(cap(q),p.x,p.y);return Math.hypot(k.x-p.x,k.y-p.y)<q.r+3});if(!b)return;if(b.big){b.wobble=(p.x>b.x?1:-1)*.046;fx('tap');return}if(locked(b)){fx('weed');say('被海藻缠住了 · 用同类石头消除');return}drag={b,x:b.x,y:b.y,ox:p.x-b.x,oy:p.y-b.y};C.setPointerCapture(e.pointerId);fx('tap');
+if(paused||over)return;let b=[...bodies].reverse().find(q=>{let k=near(cap(q),p.x,p.y);return Math.hypot(k.x-p.x,k.y-p.y)<q.r+3});if(!b)return;if(b.big){b.wobble=(p.x>b.x?1:-1)*.046;shakeBoulder(b,p.x>b.x?1:-1);fx('tap');blockedSound(true);return}if(locked(b)){fx('weed');blockedSound();say('被海藻缠住了 · 用同类石头消除');return}drag={b,x:b.x,y:b.y,ox:p.x-b.x,oy:p.y-b.y};C.setPointerCapture(e.pointerId);fx('tap');
 }
 C.onpointermove=e=>{if(!drag)return;let p=pos(e),b=drag.b;if(!b.big&&!locked(b)){let k=ext(b);drag.x=clamp(p.x-drag.ox,L+k.x,R-k.x);drag.y=clamp(p.y-drag.oy,T+k.y,F-k.y)}};
-function release(){if(drag){drag.b.vx*=.25;drag.b.vy*=.25}drag=null;save()}
+let stall=null;
+function observeStall(now){
+ if(!sound||!drag||drag.b.kind!=='stone'||paused||over){stall=null;return}let b=drag.b,dist=Math.hypot(drag.x-b.x,drag.y-b.y);
+ if(dist<24){stall=null;return}
+ if(!stall||stall.b!==b){stall={b,x:b.x,y:b.y,t:now,played:false};return}
+ if(Math.hypot(b.x-stall.x,b.y-stall.y)>6){stall={b,x:b.x,y:b.y,t:now,played:false};return}
+ if(!stall.played&&now-stall.t>=220){blockedSound();stall.played=true}
+}
+function release(){stall=null;if(drag){drag.b.vx*=.25;drag.b.vy*=.25}drag=null;save()}
 C.onpointerup=release;C.onpointercancel=release;C.onlostpointercapture=release;
-$('pause').onclick=()=>{if(!over){paused=!paused;$('pause').textContent=paused?'继续':'暂停'}};$('audio').onclick=()=>{sound=!sound;audio();$('audio').textContent='声音 '+(sound?'开':'关');if(sound)fx('tap')};$('reset').onclick=()=>{reset();$('pause').textContent='暂停';save();say('重新开始 · 已收集材料保留')};
+$('pause').onclick=()=>{if(!over){paused=!paused;$('pause').textContent=paused?'继续':'暂停'}};$('audio').onclick=()=>{sound=!activated||!sound;if(sound){audio();fx('tap')}else setAudioLevel();refreshSound()};$('reset').onclick=()=>{reset();$('pause').textContent='暂停';save();say('重新开始 · 已收集材料保留')};
 function save(){try{localStorage.setItem('stone-tide-v4',JSON.stringify({bodies,weeds,inv,built,clock,score,combo,broken,waves,uid,sim,over}))}catch(e){}}
 function load(){try{let s=JSON.parse(localStorage.getItem('stone-tide-v4'));if(!s||!Array.isArray(s.bodies)||!Array.isArray(s.weeds)||!Array.isArray(s.inv))return false;({bodies,weeds,inv,built,clock,score,combo,broken,waves,uid,sim,over}=s);return true}catch(e){return false}}
 if(!load())reset();bag();save();let last=performance.now(),acc=0,lastSave=0;
-function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(!paused&&!over){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}}else acc=0;drawGame(now/1000);if(dirty)bag();if(notice>0){notice-=dt;if(notice<=0)$('pop').style.opacity=0}if(now-lastSave>4500){save();lastSave=now}requestAnimationFrame(frame)}requestAnimationFrame(frame);
+function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(!paused&&!over){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}}else acc=0;observeStall(now);drawGame(now/1000);if(dirty)bag();if(notice>0){notice-=dt;if(notice<=0)$('pop').style.opacity=0}if(now-lastSave>4500){save();lastSave=now}requestAnimationFrame(frame)}requestAnimationFrame(frame);
 })();
 </script>
 </body></html>
