@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stone &amp; Tide · V4 潮汐拾荒</title><style>body{margin:0;padding:12px 0;background:#f4efe4}</style></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What the Tide Brings</title><style>body{margin:0;padding:12px 0;background:#f4efe4}</style></head><body>
 <div id="v4">
 <style>
 #v4{max-width:540px;margin:auto;background:#f7f2e7;color:#536358;border-radius:16px;overflow:hidden;font-family:system-ui,sans-serif}
@@ -7,25 +7,23 @@
 #v4 button.active{background:#78968c;color:#fff;border-color:#78968c}
 #v4 button:disabled{opacity:.38}
 #v4 .nav,#v4 .controls{display:flex;gap:6px;justify-content:center;padding:10px;flex-wrap:wrap}
-#v4 .stage{margin:0 10px;position:relative}
+#v4 .stage{margin:0 10px;padding-top:10px;position:relative}
 #v4 canvas{display:block;width:100%;height:auto;border-radius:10px;touch-action:none;cursor:grab}
 #v4 .bag{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:7px;padding:10px 12px 3px}
 #v4 .slot{display:flex;flex-direction:column;align-items:center;gap:3px;padding:5px 2px;background:#eee8d9;border:1px solid #e0d7c5;border-radius:8px}
 #v4 .slot small{font-size:11px;color:#817969}
 #v4 .slot b{font-size:14px}
 #v4 .sub{display:flex;justify-content:center;width:100%;gap:1px}
-#v4 .sub button{padding:0 2px;border:0;background:transparent}
+#v4 .sub .item{padding:0 2px;display:flex;flex-direction:column;align-items:center}
 #v4 .sub canvas{width:38px;height:38px}
 #v4 .sub span{font-size:10px;color:#827969}
 #v4 .tip{text-align:center;color:#817b6c;font-size:11px;padding:8px 10px 0}
 #v4 .pop{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);white-space:nowrap;background:#f8f3e8ed;border-radius:8px;padding:9px 13px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
 </style>
-<div class="nav"><button id="v4-play" class="active">潮汐拾荒</button><button id="v4-home">我的沙滩</button></div>
 <div class="stage"><canvas id="v4-c" width="480" height="600"></canvas><div class="pop" id="v4-pop"></div></div>
 <div class="bag" id="v4-bag"></div>
 <div class="tip" id="v4-tip">拖动石头 · 建材触底后自动收集</div>
 <div class="controls" id="v4-pc"><button id="v4-audio">声音 关</button><button id="v4-pause">暂停</button><button id="v4-reset">重来</button></div>
-<div class="controls" id="v4-bc" style="display:none"><button id="v4-rotate">旋转</button><button id="v4-layer">置于上层</button><button id="v4-return">返还材料</button><button id="v4-undo">撤销</button></div>
 </div>
 <script>
 (()=>{
@@ -33,7 +31,7 @@ const root=document.getElementById('v4'),$=id=>root.querySelector('#v4-'+id),C=$
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),rnd=(a,b)=>a+Math.random()*(b-a),hash=n=>{let x=Math.sin(n*78.233+43.192)*43758.5453;return x-Math.floor(x)};
 const pals=[['#81978c','#4c6158','#b2c1b5'],['#b09b7a','#776548','#d8c5a6'],['#b7aba5','#7b6f68','#ddd3c9'],['#687d7d','#465656','#9daaaa'],['#a68c81','#745c52','#d3b6a8']];
 const names=['木棍','木板','贝壳','石片','海螺','珍珠'];
-let bodies=[],weeds=[],bits=[],floats=[],inv=Array.from({length:6},()=>[]),built=[],history=[],sel=null,drag=null,mode='play',paused=false,over=false,sound=false,ac=null,master=null,clock=12,score=0,combo=0,broken=0,waves=0,uid=1,sim=0,matchAt=0,full=0,tide=0,dirty=true,notice=0;
+let bodies=[],weeds=[],bits=[],floats=[],inv=Array.from({length:6},()=>[]),built=[],drag=null,paused=false,over=false,sound=false,ac=null,master=null,clock=12,score=0,combo=0,broken=0,waves=0,uid=1,sim=0,matchAt=0,full=0,tide=0,dirty=true,notice=0;
 const tex=document.createElement('canvas');tex.width=W;tex.height=H;const tx=tex.getContext('2d');
 for(let i=0;i<22000;i++){tx.fillStyle=i%3===0?'#fff9e330':i%3===1?'#8c795d16':'#a1916510';tx.beginPath();tx.arc(hash(i*3)*W,hash(i*3+1)*H,hash(i*3+2)*1.2+.15,0,TAU);tx.fill()}
 function audio(){if(!sound)return;try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.23;master.connect(ac.destination)}if(ac.state==='suspended')ac.resume()}catch(e){}}
@@ -170,9 +168,9 @@ function bag(){
 let el=$('bag'),groups=[{title:'木材',types:[0,1]},{title:'贝类',types:[2,4,5]},{title:'石材',types:[3]}];
 if(!el.children.length)for(let group of groups){
 let d=document.createElement('div');d.className='slot';d.dataset.types=group.types.join(',');let sub=document.createElement('div');sub.className='sub';d.appendChild(sub);
-for(let t of group.types){let b=document.createElement('button');b.dataset.t=t;b.innerHTML='<canvas width="76" height="76"></canvas><span>0</span>';sub.appendChild(b);drawMat(b.querySelector('canvas').getContext('2d'),t,38,37,t===0?-PI*.25:-.12,t===5?1.8:1.35,37);b.onclick=()=>{if(mode==='home')place(t)}}
+for(let t of group.types){let b=document.createElement('div');b.className='item';b.dataset.t=t;b.innerHTML='<canvas width="76" height="76"></canvas><span>0</span>';sub.appendChild(b);drawMat(b.querySelector('canvas').getContext('2d'),t,38,37,t===0?-PI*.25:-.12,t===5?1.8:1.35,37)}
 d.insertAdjacentHTML('beforeend','<small>'+group.title+'</small><b>0</b>');el.appendChild(d)}
-for(let d of el.children){let ts=d.dataset.types.split(',').map(Number);d.querySelector('b').textContent=ts.reduce((s,t)=>s+inv[t].length,0);for(let b of d.querySelectorAll('button')){let t=Number(b.dataset.t);b.querySelector('span').textContent=inv[t].length;b.disabled=mode==='home'&&!inv[t].length}}
+for(let d of el.children){let ts=d.dataset.types.split(',').map(Number);d.querySelector('b').textContent=ts.reduce((s,t)=>s+inv[t].length,0);for(let b of d.querySelectorAll('.item')){let t=Number(b.dataset.t);b.querySelector('span').textContent=inv[t].length}}
 dirty=false;
 }
 function water(h,t){
@@ -182,7 +180,7 @@ let shore=x=>h+Math.sin(x*.013+t*.7)*6+Math.sin(x*.024+t*.4)*2+tide*3;g.beginPat
 }
 function text(t,x,y,s=12,c='#817969'){g.fillStyle=c;g.font=s+'px Georgia, "Microsoft YaHei", sans-serif';g.textAlign='center';g.fillText(t,x,y)}
 function drawGame(t){
-g.fillStyle='#eee2c7';g.fillRect(0,0,W,H);water(88,t);g.drawImage(tex,0,0);text('Stone & Tide',240,32,26,'#395f5c');text('Tidal Salvage',240,52,13,'#536f68');text('下一阵海浪 · '+Math.ceil(Math.max(0,clock))+'s',240,111);
+g.fillStyle='#eee2c7';g.fillRect(0,0,W,H);water(88,t);g.drawImage(tex,0,0);text('What the Tide Brings',240,32,26,'#395f5c');text('Match · Collect · Discover',240,52,13,'#536f68');text('下一阵海浪 · '+Math.ceil(Math.max(0,clock))+'s',240,111);
 g.fillStyle='#d7c9ac';g.fillRect(126,121,228,2.5);g.fillStyle='#7e9c90';g.fillRect(126,121,228*clamp(clock/12,0,1),2.5);g.fillStyle='#b6a17b25';g.fillRect(L,T,R-L,F-T);g.strokeStyle='#9f907453';g.setLineDash([4,6]);g.beginPath();g.moveTo(L,T+9);g.lineTo(R,T+9);g.stroke();g.setLineDash([]);g.strokeStyle='#ac9a7b';g.lineWidth=3;g.beginPath();g.moveTo(L,T);g.lineTo(L,F);g.lineTo(R,F);g.lineTo(R,T);g.stroke();g.fillStyle='#849a7a55';g.fillRect(L+3,F-3,R-L-6,3);
 g.save();g.beginPath();g.rect(L,T,R-L,F-T);g.clip();
 for(let b of bodies)if(!b.dead){if(b.kind==='stone')drawRock(b);else drawMat(g,b.type,b.x,b.y,PI/2-b.a,1.3*b.s,b.seed)}
@@ -190,33 +188,22 @@ for(let w of weeds)drawWeed(w);
 for(let p of bits){g.save();g.translate(p.x,p.y);g.rotate(p.a);g.globalAlpha=Math.min(1,p.life*2);g.fillStyle=p.col;g.beginPath();for(let i=0;i<5;i++){let a=i/5*TAU,r=p.r*(.55+hash(p.seed+i)*.65);i?g.lineTo(Math.cos(a)*r,Math.sin(a)*r):g.moveTo(Math.cos(a)*r,Math.sin(a)*r)}g.closePath();g.fill();g.restore()}
 g.restore();for(let p of floats){g.globalAlpha=Math.min(1,p.life*2);text(p.text,p.x,p.y,13,'#577c68');g.globalAlpha=1}
 text('已消除 '+score,93,575);text('最大连消 '+combo,240,575);text('巨石破坏 '+broken,385,575);
-if(paused||over){g.fillStyle='#efe4ccee';g.fillRect(80,264,320,90);text(over?'沙滩暂时堆满了':'暂停',240,297,17,'#52665e');text(over?'已收集材料保留 · 重来继续拾荒':'点击继续，或前往自己的沙滩',240,323)}
+if(paused||over){g.fillStyle='#efe4ccee';g.fillRect(80,264,320,90);text(over?'沙滩暂时堆满了':'暂停',240,297,17,'#52665e');text(over?'已收集材料保留 · 重来继续拾荒':'点击继续，恢复拾荒',240,323)}
 }
-function drawHome(t){
-g.fillStyle='#eee2c7';g.fillRect(0,0,W,H);water(125,t);g.drawImage(tex,0,0);text('My Little Shore',240,45,25,'#395f5c');text('我的沙滩',240,67,13,'#536f68');g.fillStyle='#9f916a16';g.beginPath();g.ellipse(242,493,175,30,0,0,TAU);g.fill();
-for(let i=0;i<24;i++){g.fillStyle='#b4a38744';g.beginPath();g.ellipse(hash(520+i*2)*450+15,160+hash(521+i*2)*410,1.4+hash(i)*1.5,1,0,0,TAU);g.fill()}
-for(let b of built){drawMat(g,b.type,b.x,b.y,b.a,2.03*b.s,b.seed);if(b===sel){g.save();g.translate(b.x,b.y);g.rotate(b.a);g.strokeStyle='#6c9889';g.setLineDash([4,4]);g.lineWidth=1;let w=(b.type===4?52:b.type<2?58:b.type===5?18:38)*b.s,h=(b.type===0?11:b.type===1?21:b.type===5?18:33)*b.s;g.strokeRect(-w,-h,w*2,h*2);g.restore()}}
-if(!built.length)text('从仓库取出材料，开始自由搭建',240,325,14,'#8a826f');text('自由摆放 · 你的沙滩由你决定',240,575);
-}
-function snap(){history.push({built:JSON.parse(JSON.stringify(built)),inv:JSON.parse(JSON.stringify(inv))});if(history.length>30)history.shift()}
-function place(t){if(!inv[t].length)return;snap();let item=inv[t].shift(),b={id:uid++,type:t,x:240+rnd(-18,18),y:360+rnd(-18,18),a:t===0?-PI/2:0,s:item.s,seed:item.seed};built.push(b);sel=b;dirty=true;save()}
-function change(m){drag=null;mode=m;$('play').classList.toggle('active',m==='play');$('home').classList.toggle('active',m==='home');$('pc').style.display=m==='play'?'flex':'none';$('bc').style.display=m==='home'?'flex':'none';$('tip').textContent=m==='play'?'拖动石头 · 海藻缠住的石头无法直接拖动':'点击仓库材料 · 自由摆放和旋转';dirty=true;history=[];save()}
 function pos(e){let r=C.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}}
 function say(t){$('pop').textContent=t;$('pop').style.opacity=1;notice=1.3}
 C.onpointerdown=e=>{
 audio();let p=pos(e);
-if(mode==='home'){let b=[...built].reverse().find(o=>{let dx=p.x-o.x,dy=p.y-o.y,x=dx*Math.cos(o.a)+dy*Math.sin(o.a),y=-dx*Math.sin(o.a)+dy*Math.cos(o.a);return Math.abs(x)<(o.type<2?58:o.type===4?50:o.type===5?18:38)*o.s&&Math.abs(y)<(o.type===0?12:o.type===1?22:o.type===5?18:33)*o.s});sel=b||null;if(b){snap();drag={b,ox:p.x-b.x,oy:p.y-b.y};C.setPointerCapture(e.pointerId)}return}
 if(paused||over)return;let b=[...bodies].reverse().find(q=>{let k=near(cap(q),p.x,p.y);return Math.hypot(k.x-p.x,k.y-p.y)<q.r+3});if(!b)return;if(b.big){b.wobble=(p.x>b.x?1:-1)*.046;fx('tap');return}if(locked(b)){fx('weed');say('被海藻缠住了 · 用同类石头消除');return}drag={b,x:b.x,y:b.y,ox:p.x-b.x,oy:p.y-b.y};C.setPointerCapture(e.pointerId);fx('tap');
 }
-C.onpointermove=e=>{if(!drag)return;let p=pos(e),b=drag.b;if(mode==='home'){b.x=clamp(p.x-drag.ox,25,455);b.y=clamp(p.y-drag.oy,155,548)}else if(!b.big&&!locked(b)){let k=ext(b);drag.x=clamp(p.x-drag.ox,L+k.x,R-k.x);drag.y=clamp(p.y-drag.oy,T+k.y,F-k.y)}};
-function release(){if(drag&&mode==='play'){drag.b.vx*=.25;drag.b.vy*=.25}drag=null;save()}
+C.onpointermove=e=>{if(!drag)return;let p=pos(e),b=drag.b;if(!b.big&&!locked(b)){let k=ext(b);drag.x=clamp(p.x-drag.ox,L+k.x,R-k.x);drag.y=clamp(p.y-drag.oy,T+k.y,F-k.y)}};
+function release(){if(drag){drag.b.vx*=.25;drag.b.vy*=.25}drag=null;save()}
 C.onpointerup=release;C.onpointercancel=release;C.onlostpointercapture=release;
-$('play').onclick=()=>change('play');$('home').onclick=()=>change('home');$('rotate').onclick=()=>{if(sel){snap();sel.a+=PI/12;save()}};$('layer').onclick=()=>{if(sel){snap();built=built.filter(b=>b!==sel);built.push(sel);save()}};$('return').onclick=()=>{if(sel){snap();inv[sel.type].push({s:sel.s,seed:sel.seed});built=built.filter(b=>b!==sel);sel=null;dirty=true;save()}};$('undo').onclick=()=>{let s=history.pop();if(s){built=s.built;inv=s.inv;sel=null;dirty=true;save()}};
-$('pause').onclick=()=>{if(!over){paused=!paused;$('pause').textContent=paused?'继续':'暂停'}};$('audio').onclick=()=>{sound=!sound;audio();$('audio').textContent='声音 '+(sound?'开':'关');if(sound)fx('tap')};$('reset').onclick=()=>{reset();$('pause').textContent='暂停';save();say('重新开始 · 材料与小屋保留')};
+$('pause').onclick=()=>{if(!over){paused=!paused;$('pause').textContent=paused?'继续':'暂停'}};$('audio').onclick=()=>{sound=!sound;audio();$('audio').textContent='声音 '+(sound?'开':'关');if(sound)fx('tap')};$('reset').onclick=()=>{reset();$('pause').textContent='暂停';save();say('重新开始 · 已收集材料保留')};
 function save(){try{localStorage.setItem('stone-tide-v4',JSON.stringify({bodies,weeds,inv,built,clock,score,combo,broken,waves,uid,sim,over}))}catch(e){}}
 function load(){try{let s=JSON.parse(localStorage.getItem('stone-tide-v4'));if(!s||!Array.isArray(s.bodies)||!Array.isArray(s.weeds)||!Array.isArray(s.inv))return false;({bodies,weeds,inv,built,clock,score,combo,broken,waves,uid,sim,over}=s);return true}catch(e){return false}}
 if(!load())reset();bag();save();let last=performance.now(),acc=0,lastSave=0;
-function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(mode==='play'&&!paused&&!over){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}}else acc=0;mode==='play'?drawGame(now/1000):drawHome(now/1000);if(dirty)bag();if(notice>0){notice-=dt;if(notice<=0)$('pop').style.opacity=0}if(now-lastSave>4500){save();lastSave=now}requestAnimationFrame(frame)}requestAnimationFrame(frame);
+function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(!paused&&!over){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}}else acc=0;drawGame(now/1000);if(dirty)bag();if(notice>0){notice-=dt;if(notice<=0)$('pop').style.opacity=0}if(now-lastSave>4500){save();lastSave=now}requestAnimationFrame(frame)}requestAnimationFrame(frame);
 })();
 </script>
 </body></html>
