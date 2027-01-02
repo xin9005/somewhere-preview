@@ -657,7 +657,7 @@ function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;if(SWCampaign.
 </style>
 <header><div><h2>我的海边小屋</h2><small>自由建造 · 磁力吸附</small></div><div><button id="sf-build" class="active">搭建</button> <button id="sf-view">观赏</button></div></header>
 <div class="scene"><canvas id="sf-c" width="720" height="520"></canvas><div id="sf-photo-flash" aria-hidden="true"></div><button id="sf-sound" aria-label="打开海浪与材料声音" aria-pressed="false" title="打开海浪与材料声音">开启声音</button><button id="sf-camera-reset" aria-label="恢复初始视角" title="恢复初始视角">↺</button><div id="sf-hint">从下方拖入材料</div></div>
-<div class="finish-actions"><button id="sf-done" type="button">Done · 完成</button></div>
+<div class="finish-actions"><button id="sf-done" type="button">完成</button></div>
 <div id="sf-finish-status" role="status" hidden></div>
 <section class="photo-preview" id="sf-photo" aria-label="作品明信片" hidden>
 <div class="photo-heading"><strong>我的海边明信片</strong><div class="photo-heading-actions"><button id="sf-photo-reroll" type="button" aria-label="换一种明信片风格" title="换一种明信片风格"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11a9 9 0 1 0-2.6 6.4M21 4v7h-7"/></svg><span>换一张</span></button><button id="sf-photo-close" type="button" aria-label="关闭照片">关闭</button></div></div>
@@ -742,7 +742,7 @@ function guideRefresh(){
  for(let i=0;i<buttons.length;i++)buttons[i].classList.toggle('guide-next',!!k&&k.i===i);
  let info=$('guide-info');info.hidden=!step;
  if(step){let need=k?bag[defs[k.i][1]]:0,blocked=k&&!valid(k,new Set());
-  info.textContent=k?'第 '+(step.idx+1)+' / '+hutPlan.length+' 步 · '+defs[k.i][0]+(blocked?' · 位置被其他材料挡住，请移动或拆除':need>0?' · 拖入或点选材料，再点绿色轮廓':' · 库存不足，先去潮汐拾荒'):'示例小屋完成！可继续自由装饰，或点 Done 保存明信片。';
+  info.textContent=k?'第 '+(step.idx+1)+' / '+hutPlan.length+' 步 · '+defs[k.i][0]+(blocked?' · 位置被其他材料挡住，请移动或拆除':need>0?' · 拖入或点选材料，再点绿色轮廓':' · 库存不足，先去潮汐拾荒'):'示例小屋完成！可继续自由装饰，或点完成保存明信片。';
  }
 }
 function guideOverlay(){let k=guideTarget();if(!k||drag&&drag.moved)return;g.save();g.globalAlpha=.56;g.setLineDash([5,4]);g.strokeStyle='#4d8971';g.lineWidth=2;for(let f of faces(k,'magnet'))if(f.ps){g.beginPath();f.ps.forEach((q,i)=>i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y));g.closePath();g.stroke()}let q=P(k);g.setLineDash([]);g.globalAlpha=.95;g.beginPath();g.arc(q.x,q.y,8,0,2*PI);g.fillStyle='#f5f4df';g.fill();g.stroke();g.beginPath();g.arc(q.x,q.y,3,0,2*PI);g.fillStyle='#4d8971';g.fill();g.restore()}
@@ -1770,7 +1770,7 @@ async function photoShare(target){
  if(!photoData)return;
  if(target){photoPlatform(target);return}
  if(canSharePhoto()){
-  try{let url=photoPublicLink(),text=shareText()+(url?' '+url:'');await navigator.share({files:[photoFile],title:'My Little Beach House',text});photoHelp('已交给设备分享菜单处理，请在目标 App 中确认。');return}
+  try{let url=photoPublicLink(),text=shareText()+(url?' '+url:'');await navigator.share({files:[photoFile],title:'我的海边小屋',text});photoHelp('已交给设备分享菜单处理，请在目标 App 中确认。');return}
   catch(e){if(e&&e.name==='AbortError'){photoHelp('已取消分享。照片仍可保存。');return}photoHelp('设备分享未成功，请保存 PNG 后在应用中上传。');return}
  }
  photoDownload();photoHelp('当前浏览器无法直接传图，请保存 PNG 后在所选社区手动上传。')
