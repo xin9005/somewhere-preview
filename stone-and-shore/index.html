@@ -29,6 +29,7 @@ function validate(s){
  if(a!==null){
   if(!a||!Array.isArray(a.bodies)||a.bodies.length>250||!Array.isArray(a.weeds)||a.weeds.length>50||!integer(a.uid)||typeof a.over!=='boolean')return false;
   if(!['clock','score','combo','broken','waves','sim'].every(k=>finite(a[k])))return false;
+  if(a.salvageWaves!==undefined&&(!integer(a.salvageWaves)||a.salvageWaves>10000000))return false;
   if(a.paused!==undefined&&typeof a.paused!=='boolean')return false;
   if(!['full','matchAt','tide'].every(k=>a[k]===undefined||finite(a[k])))return false;
   for(let b of a.bodies){if(!b||!integer(b.id)||!['stone','material'].includes(b.kind)||!integer(b.type)||b.type>(b.kind==='stone'?4:5)||!['x','y','r','half','vx','vy','a','wobble','seed'].every(k=>finite(b[k]))||b.r<=0||b.half<0||typeof b.dead!=='boolean')return false;if(b.kind==='material'&&(!finite(b.s,10)||b.s<=0))return false;if(b.count!==undefined&&!(b.kind==='material'&&b.type<2&&integer(b.count)&&b.count>=10&&b.count<=15))return false}
@@ -151,7 +152,7 @@ document.getElementById('sw-import').onchange=async e=>{
 <div class="nav" hidden style="display:none"><button id="v4-play" class="active">潮汐拾荒</button><button id="v4-home">我的海边小屋</button></div>
 <div class="stage"><canvas id="v4-c" width="480" height="600"></canvas><div class="pop" id="v4-pop"></div></div>
 <div class="bag" id="v4-bag"></div>
-<div class="tip" id="v4-tip">拖动小石 · 同色同类3块相碰消除 · 建材触底入库<br>成捆木材一次收入10–15件 · 被海藻缠住的石头需参与同类消除</div>
+<div class="tip" id="v4-tip">拖动小石 · 同色同类3块相碰消除 · 建材触底入库<br>成捆木材一次收入10–15件 · 木捆可拖至侧边松手回收<br>被海藻缠住的石头需参与同类消除</div>
 <div class="tip" id="v4-build-hint" role="status" hidden>材料已入库 · 点顶部「我的海边小屋」开始搭建</div>
 <div class="controls" id="v4-pc"><button id="v4-audio">开启声音</button><button id="v4-pause">暂停</button><button id="v4-reset">重来</button></div>
 <div class="controls" id="v4-bc" style="display:none"><button id="v4-rotate">旋转</button><button id="v4-layer">置于上层</button><button id="v4-return">返还材料</button><button id="v4-undo">撤销</button></div>
@@ -163,7 +164,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),rnd=(a,b)=>a+Math.random()*(b-a),
 const pals=[['#81978c','#4c6158','#b2c1b5'],['#b09b7a','#776548','#d8c5a6'],['#b7aba5','#7b6f68','#ddd3c9'],['#687d7d','#465656','#9daaaa'],['#a68c81','#745c52','#d3b6a8']];
 const names=['木棍','木板','贝壳','石片','海螺','珍珠'];
 let bodies=[],weeds=[],bits=[],floats=[],inv=Array.from({length:6},()=>[]),built=[],history=[],sel=null,drag=null,mode='play',paused=false,over=false,ac=null,master=null,clock=12,score=0,combo=0,broken=0,waves=0,uid=1,sim=0,matchAt=0,full=0,tide=0,dirty=true,notice=0;
-const recentUntil=Array(6).fill(0);let stoneDirty=false,lastSave=performance.now();
+const recentUntil=Array(6).fill(0);let stoneDirty=false,lastSave=performance.now(),salvageWaves=0;
 const tex=document.createElement('canvas');tex.width=W;tex.height=H;const tx=tex.getContext('2d');
 for(let i=0;i<22000;i++){tx.fillStyle=i%3===0?'#fff9e330':i%3===1?'#8c795d16':'#a1916510';tx.beginPath();tx.arc(hash(i*3)*W,hash(i*3+1)*H,hash(i*3+2)*1.2+.15,0,TAU);tx.fill()}
 // Exact original Dot-approved sea-sound-v1.wav (4s stereo PCM16, no network request).
@@ -345,23 +346,53 @@ if(quantity>1){o.count=quantity;o.r=(t===0?14:19)*s;o.half=(t===0?22:21)*s}
 return o}
 function weed(x,y,ids=[]){return{id:uid++,x,y,vy:0,ids:[...ids],spent:false,attached:ids.length>0,seed:uid*8.3,dead:false}}
 function locked(b){return weeds.some(w=>!w.dead&&w.ids.includes(b.id))}
+// Favor a natural clear drop path: no change to rock collision or bottom pickup.
+function bundleLane(b,occupied=bodies){
+ let e=ext(b),xs=[67,95,125,155,185,215,245,275,305,335,365,395,413].filter(x=>x-e.x>L+2&&x+e.x<R-2);
+ let best=xs[0]||240,rank=-Infinity;
+ for(let x of xs){
+  let top=F,crowding=0;
+  for(let q of occupied){
+   if(q.dead||q.y<T+15)continue;
+   let d=ext(q),gap=Math.abs(x-q.x)-e.x-d.x;
+   if(gap<3){top=Math.min(top,q.y-d.y);crowding+=1+Math.max(0,-gap)/25}
+  }
+  let n=top-crowding*8;
+  if(n>rank){rank=n;best=x}
+ }
+ return best
+}
 function reset(){
-bodies=[];weeds=[];bits=[];floats=[];drag=null;stoneDirty=true;recentUntil.fill(0);clock=12;score=combo=broken=waves=full=0;over=paused=false;
+ // A restart rolls uncollected tied bundles into the next tide, not into inventory.
+ // Preserve body IDs/counts and the campaign-wide cadence, so retrying adds no free bundles.
+ const carry=bodies.filter(b=>!b.dead&&bundleCount(b)>1);
+ bodies=[];weeds=[];bits=[];floats=[];drag=null;stoneDirty=true;recentUntil.fill(0);clock=12;score=combo=broken=waves=full=0;over=paused=false;
 for(let [x,t] of [[137,1],[327,3]]){let b=rock(t,x,0,30,true);b.y=F-b.r-b.half;b.landed=true;bodies.push(b)}
 for(let i=0;i<18;i++){let x=[61,231,412][i%3]+rnd(-12,12),y=F-17-Math.floor(i/3)*27,t=i%3===0&&i<9?0:Math.floor(rnd(0,5));bodies.push(rock(t,x,y,rnd(12,18)))}
 bodies.push(mat(0,224,374),mat(2,408,422),mat(4,65,358),mat(3,225,304,1.35),mat(3,390,315,.73));
-let q=bodies.filter(b=>!b.big&&b.kind==='stone'&&b.x>185&&b.x<275).sort((a,b)=>b.y-a.y)[1];if(q)weeds.push(weed(q.x,q.y,[q.id]));dirty=true;
+let q=bodies.filter(b=>!b.big&&b.kind==='stone'&&b.x>185&&b.x<275).sort((a,b)=>b.y-a.y)[1];if(q)weeds.push(weed(q.x,q.y,[q.id]));
+ for(let i=0;i<carry.length;i++){
+  let b=carry[i];b.a=0;b.x=bundleLane(b,bodies.filter(q=>q.y>=T));b.y=T-45-i*90;b.vx=b.vy=0;b.wobble=0;bodies.push(b)
+ }
+ dirty=true;
+ return carry.length
 }
 function wave(){
-waves++;clock=12;tide=1.3;fx('wave');
+ waves++;salvageWaves++;clock=12;tide=1.3;fx('wave');
 for(let i=0,n=Math.min(10,6+Math.floor(waves/3));i<n;i++)bodies.push(rock(Math.floor(rnd(0,5)),rnd(44,436),T-25-Math.floor(i/4)*37,rnd(12,19)));
 if(waves%2===1||Math.random()<.45){
 let r=rnd(25,32),giants=bodies.filter(b=>b.big&&!b.dead),xs=[rnd(65,415),60,115,180,245,310,370,420].filter(x=>x-r>L&&x+r<R);
 xs.sort((a,b)=>Math.min(...giants.map(q=>Math.abs(b-q.x)))-Math.min(...giants.map(q=>Math.abs(a-q.x))));
 bodies.push(rock(Math.floor(rnd(0,5)),xs[0]||240,T-70,r,true))}
 for(let i=0,n=1+(Math.random()<.24?1:0);i<n;i++){
- let bundle=i===0&&waves%4===1,t=bundle?Math.floor((waves-1)/4)%2:Math.random()<.055?5:Math.floor(rnd(0,5));
- bodies.push(mat(t,rnd(65,415),T-22-i*39,undefined,bundle?Math.floor(rnd(10,16)):undefined))
+ // Opening: precisely the first-hut wood requirement spread across waves 1,3,7.
+ // Beyond that, retain V27.3's one tied bundle every four waves and 10–15 per bundle.
+ let w=salvageWaves,bundle=i===0&&(w===1||w>=3&&w%4===3);
+ let t=bundle?(w===1?0:w<=7?1:Math.floor((w-7)/4)%2===1?0:1):Math.random()<.055?5:Math.floor(rnd(0,5));
+ let count=bundle?(w===1?12:w===3||w===7?14:Math.floor(rnd(10,16))):undefined;
+ let b=mat(t,rnd(65,415),T-22-i*39,undefined,count);
+ if(bundle){b.a=0;b.x=bundleLane(b);b.y=T-185}
+ bodies.push(b)
 }
 if(waves%2===0&&weeds.filter(w=>!w.spent&&!w.dead).length<3)weeds.push(weed(rnd(65,415),T-12));
 }
@@ -424,7 +455,11 @@ function step(dt){
 let n=dt*60;stoneDirty=true;sim+=dt;clock-=dt;tide=Math.max(0,tide-dt);if(clock<=0)wave();
 for(let b of bodies){if(b.dead)continue;if(b.big){giant(b,n);continue}if(drag&&drag.b===b&&!locked(b)){b.vx=clamp((drag.x-b.x)*.18,-6.5,6.5);b.vy=clamp((drag.y-b.y)*.18,-6.5,6.5)}else{b.vy=Math.min(6,b.vy+.24*n);b.vx*=Math.pow(.968,n);b.vy*=Math.pow(.992,n)}b.x+=b.vx*n;b.y+=b.vy*n;border(b)}
 for(let z=0;z<5;z++){for(let i=0;i<bodies.length;i++){let a=bodies[i];if(a.dead)continue;for(let j=i+1;j<bodies.length;j++){let b=bodies[j];if(b.dead||Math.abs(a.x-b.x)>a.r+a.half+b.r+b.half+2||Math.abs(a.y-b.y)>a.r+a.half+b.r+b.half+2)continue;collide(a,b)}}for(let b of bodies)if(!b.dead&&!b.big)border(b)}
-weedStep(dt);for(let b of bodies)if(!b.dead&&b.kind==='material'&&b.y+ext(b).y>=F-.8&&b.y>T+60)collect(b);
+weedStep(dt);for(let b of bodies){
+ if(b.dead||b.kind!=='material'||b.y<=T+60)continue;
+ let k=ext(b),bottom=b.y+k.y>=F-.8;
+ if(bottom)collect(b)
+ }
 if(sim-matchAt>.13){match();matchAt=sim}
 bodies=bodies.filter(b=>!b.dead);let high=bodies.some(b=>b.kind==='stone'&&b.y-ext(b).y<T+8&&b.y>T-14&&Math.abs(b.vy)<.45);full=high?full+dt:Math.max(0,full-dt*2);if(full>3||bodies.length>125){over=true;drag=null;save()}
 for(let p of bits){p.x+=p.vx*n;p.y+=p.vy*n;p.vy+=.23*n;p.a+=p.spin*n;p.life-=dt;if(p.y>F){p.y=F;p.vy*= -.13;p.vx*=.82}}bits=bits.filter(p=>p.life>0);for(let p of floats){p.life-=dt;p.y-=dt*17}floats=floats.filter(p=>p.life>0);stoneDirty=true;
@@ -523,14 +558,17 @@ function text(t,x,y,s=12,c='#817969'){g.fillStyle=c;g.font=s+'px Georgia, "Micro
 function drawGame(t){
 g.fillStyle='#eee2c7';g.fillRect(0,0,W,H);water(88,t);g.drawImage(tex,0,0);text('我的海边小屋',240,32,26,'#395f5c');text('消除 · 拾荒 · 发现',240,52,13,'#536f68');text('下一阵海浪 · '+Math.ceil(Math.max(0,clock))+'s',240,111);
 g.fillStyle='#d7c9ac';g.fillRect(126,121,228,2.5);g.fillStyle='#7e9c90';g.fillRect(126,121,228*clamp(clock/12,0,1),2.5);g.fillStyle='#b6a17b25';g.fillRect(L,T,R-L,F-T);g.strokeStyle='#9f907453';g.setLineDash([4,6]);g.beginPath();g.moveTo(L,T+9);g.lineTo(R,T+9);g.stroke();g.setLineDash([]);g.strokeStyle='#ac9a7b';g.lineWidth=3;g.beginPath();g.moveTo(L,T);g.lineTo(L,F);g.lineTo(R,F);g.lineTo(R,T);g.stroke();g.fillStyle='#849a7a55';g.fillRect(L+3,F-3,R-L-6,3);
-g.save();g.beginPath();g.rect(L,T,R-L,F-T);g.clip();
-for(let id of stoneSprites.keys())if(!bodies.some(b=>b.id===id&&!b.dead&&b.big))stoneSprites.delete(id);
+if(drag&&bundleCount(drag.b)>1){
+  g.fillStyle='#6f9d8760';g.fillRect(L,T+60,6,F-T-60);g.fillRect(R-6,T+60,6,F-T-60)
+ }
+ g.save();g.beginPath();g.rect(L,T,R-L,F-T);g.clip();
+ for(let id of stoneSprites.keys())if(!bodies.some(b=>b.id===id&&!b.dead&&b.big))stoneSprites.delete(id);
 for(let b of bodies)if(!b.dead){if(b.kind==='stone')drawRock(b);else if(bundleCount(b)>1)drawBundle(g,b);else drawMat(g,b.type,b.x,b.y,PI/2-b.a,1.3*b.s,b.seed)}
 for(let w of weeds)drawWeed(w);
 for(let p of bits){g.save();g.translate(p.x,p.y);g.rotate(p.a);g.globalAlpha=Math.min(1,p.life*2);g.fillStyle=p.col;g.beginPath();for(let i=0;i<5;i++){let a=i/5*TAU,r=p.r*(.55+hash(p.seed+i)*.65);i?g.lineTo(Math.cos(a)*r,Math.sin(a)*r):g.moveTo(Math.cos(a)*r,Math.sin(a)*r)}g.closePath();g.fill();g.restore()}
 g.restore();for(let p of floats){g.globalAlpha=Math.min(1,p.life*2);text(p.text,p.x,p.y,13,'#577c68');g.globalAlpha=1}
 text('已消除 '+score,93,575);text('最大连消 '+combo,240,575);text('巨石破坏 '+broken,385,575);
-if(paused||over){g.fillStyle='#efe4ccee';g.fillRect(80,264,320,90);text(over?'沙滩暂时堆满了':'暂停',240,297,17,'#52665e');text(over?'已收集材料保留 · 重来继续拾荒':'点击继续，或前往自己的沙滩',240,323)}
+if(paused||over){g.fillStyle='#efe4ccee';g.fillRect(80,264,320,90);text(over?'沙滩暂时堆满了':'暂停',240,297,17,'#52665e');text(over?'木捆随下次潮水回来 · 重来继续拾荒':'点击继续，或前往自己的沙滩',240,323)}
 }
 function drawHome(t){
 g.fillStyle='#eee2c7';g.fillRect(0,0,W,H);water(125,t);g.drawImage(tex,0,0);text('我的海边小屋',240,45,25,'#395f5c');text('自由建造 · 磁力吸附',240,67,13,'#536f68');g.fillStyle='#9f916a16';g.beginPath();g.ellipse(242,493,175,30,0,0,TAU);g.fill();
@@ -559,13 +597,22 @@ function observeStall(now){
  if(!stall.played&&now-stall.t>=220){blockedSound();stall.played=true}
 }
 function cancelDrag(){stall=null;if(!drag)return;if(mode==='play'){drag.b.vx*=.25;drag.b.vy*=.25}drag=null;stoneDirty=true}
-function release(e){if(!drag||drag.pointerId!==e.pointerId)return;cancelDrag()}
-C.onpointerup=release;C.onpointercancel=release;C.onlostpointercapture=release;
+function release(e){
+  if(!drag||drag.pointerId!==e.pointerId)return;
+  let b=drag.b;
+  if(e.type==='pointerup'&&mode==='play'&&!paused&&!over&&!SWCampaign.blocked&&!b.dead&&
+   bundleCount(b)>1&&b.y>T+60){
+   let k=ext(b);
+   if((drag.x<=L+k.x+1&&b.x-k.x<=L+2.5)||(drag.x>=R-k.x-1&&b.x+k.x>=R-2.5))collect(b)
+  }
+  cancelDrag()
+ }
+ C.onpointerup=release;C.onpointercancel=release;C.onlostpointercapture=release;
 $('play').onclick=()=>SWCampaign.go('stone');$('home').onclick=()=>SWCampaign.go('shore');$('rotate').onclick=()=>{if(sel){snap();sel.a+=PI/12;save()}};$('layer').onclick=()=>{if(sel){snap();built=built.filter(b=>b!==sel);built.push(sel);save()}};$('return').onclick=()=>{if(sel){snap();inv[sel.type].push({s:sel.s,seed:sel.seed});built=built.filter(b=>b!==sel);sel=null;dirty=true;save()}};$('undo').onclick=()=>{let s=history.pop();if(s){built=s.built;inv=s.inv;sel=null;dirty=true;save()}};
-$('pause').onclick=()=>{if(!over){paused=!paused;stoneDirty=true;$('pause').textContent=paused?'继续':'暂停';if(paused){cancelDrag();flush()}}};$('audio').onclick=()=>{toggleSharedSound();if(sound)fx('tap')};$('reset').onclick=()=>{reset();$('pause').textContent='暂停';save();say('重新开始 · 材料与小屋保留')};
-function save(now=performance.now()){if(SWCampaign.active!=='stone')return false;lastSave=now;let ok=SWCampaign.saveStone({bodies,weeds,clock,score,combo,broken,waves,uid,sim,over,paused,full,matchAt,tide},inv);if(ok){inv=SWCampaign.inventory();stoneDirty=false}else{paused=true;drag=null;inv=SWCampaign.inventory()}return ok}
+$('pause').onclick=()=>{if(!over){paused=!paused;stoneDirty=true;$('pause').textContent=paused?'继续':'暂停';if(paused){cancelDrag();flush()}}};$('audio').onclick=()=>{toggleSharedSound();if(sound)fx('tap')};$('reset').onclick=()=>{let n=reset();$('pause').textContent='暂停';if(save())say(n?'重新开始 · 未收木捆已随潮水返回':'重新开始 · 材料与小屋保留')};
+function save(now=performance.now()){if(SWCampaign.active!=='stone')return false;lastSave=now;let ok=SWCampaign.saveStone({bodies,weeds,clock,score,combo,broken,waves,salvageWaves,uid,sim,over,paused,full,matchAt,tide},inv);if(ok){inv=SWCampaign.inventory();stoneDirty=false}else{paused=true;drag=null;inv=SWCampaign.inventory()}return ok}
 function flush(now=performance.now()){return !stoneDirty||save(now)}
-function load(){let s=SWCampaign.stone();inv=SWCampaign.inventory();if(!s)return false;({bodies,weeds,clock,score,combo,broken,waves,uid,sim,over}=s);paused=s.paused===true;full=s.full??0;matchAt=s.matchAt??0;tide=s.tide??0;$('pause').textContent=paused?'继续':'暂停';return true}
+function load(){let s=SWCampaign.stone();inv=SWCampaign.inventory();if(!s)return false;({bodies,weeds,clock,score,combo,broken,waves,uid,sim,over}=s);paused=s.paused===true;salvageWaves=Number.isSafeInteger(s.salvageWaves)?s.salvageWaves:Math.max(s.waves,Math.floor(s.sim/12));full=s.full??0;matchAt=s.matchAt??0;tide=s.tide??0;$('pause').textContent=paused?'继续':'暂停';return true}
 if(!load())reset();bag();if(!SWCampaign.stone())save();let last=performance.now(),acc=0;
 SWCampaign.register('stone',{
  leave(){cancelDrag();flush();acc=0;silenceStoneAudio()},
